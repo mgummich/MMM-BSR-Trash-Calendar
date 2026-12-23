@@ -29,7 +29,8 @@ retries, and scheduling — which is usually enough to tell _which_ of those ste
 
 ## BSR address is not found
 
-The BSR address index is picky about spelling and about house-number suffixes.
+The module tries the lookup again once per `updateInterval`. The BSR address index is
+picky about spelling and about house-number suffixes.
 
 1. Check `street` and `houseNumber` against the BSR website, including the abbreviation
    style (`"Bergmannstr."`, not `"Bergmannstraße"`).
@@ -96,7 +97,7 @@ An unavailable portal never stops BSR dates from displaying. See
 - Is the directory named exactly `MMM-BSR-Trash-Calendar`? MagicMirror resolves modules by
   directory name, and it differs from the repository name.
 - Did `npm install --omit=dev` run **inside** the module directory?
-- Is the Node version within `^20.19.0 || >=22.12.0`?
+- Is the Node version `>=24.0.0` (`node -v`)?
 - Is the module entry inside the `modules` array in `config.js`, with a valid `position`?
 
 ## Icons are missing or wrong

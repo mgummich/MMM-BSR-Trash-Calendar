@@ -6,11 +6,7 @@
  * "ABFUHRKALENDER" dataset. HTTP is injected as `executeApiCall` for testability.
  */
 
-const {
-  mapBerlinRecyclingCategory,
-  parseBerlinRecyclingDateList,
-} = require("./berlinRecyclingParse.js");
-const { filterPastDates, getCategoryDisplay, sortByDate } = require("../utils.js");
+const { toBerlinRecyclingPickupDates } = require("./berlinRecyclingParse.js");
 
 const SERVICE_URL = "https://kundenportal.berlin-recycling.de/";
 
@@ -76,58 +72,21 @@ function createPortalResponseError() {
 
 /**
  * Parses a portal calendar response into PickupDate objects.
- * Handles three shapes: the simple `{ dates: [...] }` list (delegated to
- * {@link parseBerlinRecyclingDateList}), `{ appointments: [...] }`, and the
- * `{ Object: { data: [...] } }` dataset shape, each possibly wrapped in an ASP.NET
- * `d` envelope. Column names vary per shape, so material and date are read from
- * several candidate keys. Rows with an unknown material or no date are dropped.
+ * Handles three shapes: the simple `{ dates: [...] }` list, `{ appointments: [...] }`,
+ * and the `{ Object: { data: [...] } }` dataset shape, each possibly wrapped in an
+ * ASP.NET `d` envelope. Rows are mapped by {@link toBerlinRecyclingPickupDates}.
  * @param {any} response - Raw portal response
- * @param {string} [today] - ISO date string "YYYY-MM-DD" (defaults to the current date)
+ * @param {string} [today] - ISO date string "YYYY-MM-DD" (defaults to the local date)
  * @returns {import("../utils.js").PickupDate[]} Future dates only, sorted ascending
  * @throws {Error} With `type: "BR_PORTAL_RESPONSE_INVALID"` if no known row array is present
  */
-function parseBerlinRecyclingPortalDates(response, today = new Date().toISOString().slice(0, 10)) {
-  if (Array.isArray(response?.dates)) {
-    return parseBerlinRecyclingDateList(response, today);
-  }
-
-  const data = unwrapAspNetJson(response);
-  let rows;
-  if (Array.isArray(data?.appointments)) {
-    rows = data.appointments;
-  } else if (Array.isArray(data?.Object?.data)) {
-    rows = data.Object.data;
-  } else {
+function parseBerlinRecyclingPortalDates(response, today) {
+  const data = Array.isArray(response?.dates) ? response : unwrapAspNetJson(response);
+  const rows = [data?.dates, data?.appointments, data?.Object?.data].find(Array.isArray);
+  if (!rows) {
     throw createPortalResponseError();
   }
-
-  const dates = rows.flatMap((row) => {
-    const material =
-      row.material ||
-      row.fraction ||
-      row.category ||
-      row["Material Description"] ||
-      row.MaterialDescription;
-    const date = row.date || row["Task Date"] || row.TaskDate;
-    const category = mapBerlinRecyclingCategory(material);
-    if (!category || !date) {
-      return [];
-    }
-    const display = getCategoryDisplay(category);
-    return [
-      {
-        date,
-        category,
-        categoryName: display.name,
-        color: display.color,
-        icon: display.icon,
-        disposalCompany: "Berlin Recycling",
-        warningText: row.note ?? row.warningText ?? "",
-        provider: "BERLIN_RECYCLING",
-      },
-    ];
-  });
-  return sortByDate(filterPastDates(dates, today));
+  return toBerlinRecyclingPickupDates(rows, today);
 }
 
 /**

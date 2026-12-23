@@ -10,8 +10,8 @@ cd MMM-BSR-TrashCalendar
 npm install          # with dev dependencies
 ```
 
-Requires Node `^20.19.0 || >=22.12.0`. `npm install` also installs Husky hooks
-(commitlint on commit, lint-staged on staged files).
+Requires Node `>=24.0.0` (LTS 24 or 26); CI tests on 24.x and 26.x. `npm install` also installs
+Husky hooks (commitlint on commit, lint-staged on staged files).
 
 ## Commands
 
@@ -34,7 +34,7 @@ Before opening a PR: `npm test && npm run lint && npm run format:check`.
 MMM-BSR-Trash-Calendar.js            frontend module — rendering, DOM, socket receive
 MMM-BSR-Trash-Calendar.css           styling, `.bsr-*` classes
 node_helper.js                       fetch cycle, cache, retry, socket notifications
-utils.js                             CATEGORY_INFO, dates, cache keys, filtering, backoff
+utils.js                             CATEGORY_MAP, dates, cache keys, filtering, backoff
 providers/bsr.js                     BSR address lookup + pickup dates
 providers/berlinRecyclingPortal.js   portal login chain + calendar fetch
 providers/berlinRecyclingParse.js    pure parsing helpers
@@ -46,8 +46,11 @@ wiki/                                source of this Wiki (see Releasing)
 
 ## Architecture notes
 
-- **The helper owns all I/O.** The frontend module never fetches; it receives merged data
-  over a socket notification and renders it.
+- **The helper owns all I/O and all date logic.** The frontend module never fetches; it
+  receives merged data with ready-made `label` / `dateText` over a socket notification and
+  renders it. After local midnight it sends `BSR_REFRESH_DISPLAY` to get fresh labels.
+- **Every exit of a fetch cycle schedules the next run** (update or retry). Timers that
+  fire while a cycle runs are skipped by the lock, which relies on this.
 - **Providers are dumb.** Each returns raw dates for its source. Ordering, de-duplication,
   and filtering live in `merge.js` and `utils.js`, not in providers.
 - **`required` vs optional providers.** BSR is required — its failure fails the cycle and

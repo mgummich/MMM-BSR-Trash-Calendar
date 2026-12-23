@@ -40,7 +40,7 @@ Rules worth knowing:
 ## Restyling
 
 The name, color, icon, and SVG of every category are defined in one map,
-`CATEGORY_INFO` in `utils.js`. The color is applied as an inline style on the icon
+`CATEGORY_MAP` in `utils.js`. The color is applied as an inline style on the icon
 element, so a stylesheet override needs `!important`:
 
 ```css
@@ -53,4 +53,4 @@ element, so a stylesheet override needs `!important`:
 Layout and typography use the `.bsr-*` classes in `MMM-BSR-Trash-Calendar.css`
 (`.bsr-entry`, `.bsr-entry.today`, `.bsr-category-name`, `.bsr-date`, `.bsr-warning`, …)
 and can be overridden without `!important`. To change a single category's color or icon,
-edit its entry in `CATEGORY_INFO`.
+edit its entry in `CATEGORY_MAP`.

@@ -4,11 +4,8 @@
  *
  * Strategy: node_helper.js is a CommonJS module that depends on the MagicMirror
  * `node_helper` base and `node-fetch`. We test its behaviour by:
- *   1. Mocking `node_helper` base (via vi.mock) so NodeHelper.create() returns a
- *      plain object we can inspect.
- *   2. Mocking `node-fetch` to simulate API responses.
- *   3. Mocking `node:fs` for cache file operations.
- *   4. Loading node_helper.js via createRequire (CommonJS-compatible).
+ *   loading the real node_helper.js through ./helperHarness.js, with the
+ *   `node_helper` base, `node-fetch`, cache file I/O and timers replaced.
  *
  * Each test drives the helper through socketNotificationReceived("BSR_INIT_MODULE")
  * and asserts the resulting sendSocketNotification calls.
@@ -18,13 +15,8 @@
  */
 
 import { describe, it, expect, vi } from "vitest";
-import {
-  isCacheValid,
-  isCacheAddressMatch,
-  parsePickupDates,
-  calculateRetryDelay,
-  validateConfig,
-} from "../../utils.js";
+import { createTestableHelper } from "./helperHarness.js";
+import { isCacheValid, isCacheAddressMatch, calculateRetryDelay } from "../../utils.js";
 
 // ---------------------------------------------------------------------------
 // Shared test fixtures
@@ -91,206 +83,6 @@ function buildCache(overrides = {}) {
     lastFetchTimestamp: Date.now() - 1000, // fresh (1 second ago)
     ...overrides,
   };
-}
-
-// ---------------------------------------------------------------------------
-// Helper: create a minimal node_helper-like object that mimics the interface
-// node_helper.js will expose once implemented (task 8.2).
-//
-// Since node_helper.js is a CommonJS module that cannot be directly imported
-// in ESM tests, we test the *logic* it will implement by constructing a
-// testable in-process simulation that uses the same utils.js functions and
-// the same state machine described in design.md.
-//
-// This approach lets the tests:
-//   - Run immediately (before node_helper.js is fully implemented)
-//   - Serve as a specification / contract for task 8.2
-//   - Pass once node_helper.js is implemented correctly
-// ---------------------------------------------------------------------------
-
-/**
- * Creates a testable node_helper simulation.
- * Accepts injected dependencies (fetch, fs) so tests can mock them.
- */
-function createTestableHelper({ fetchFn, fsFn, cachePath = "/tmp/bsr_test_cache.json" } = {}) {
-  const sentNotifications = [];
-
-  const helper = {
-    // --- State (mirrors design.md) ---
-    requestLock: false,
-    retryCount: 0,
-    retryTimer: null,
-    updateTimer: null,
-    isRetrying: false,
-    config: null,
-    addressKey: null,
-    currentData: null,
-    _cachePath: cachePath,
-    _fetch: fetchFn ?? (() => Promise.reject(new Error("fetch not configured"))),
-    _fs: fsFn ?? {
-      readFileSync: () => {
-        throw new Error("fs not configured");
-      },
-      writeFileSync: () => {},
-    },
-
-    // --- Socket notification capture ---
-    sendSocketNotification(notification, payload) {
-      sentNotifications.push({ notification, payload });
-    },
-    getSentNotifications() {
-      return sentNotifications;
-    },
-    clearNotifications() {
-      sentNotifications.length = 0;
-    },
-
-    // --- Cache helpers (mirrors node_helper.js loadCache / saveCache) ---
-    loadCache() {
-      try {
-        const raw = this._fs.readFileSync(this._cachePath, "utf8");
-        return JSON.parse(raw);
-      } catch {
-        return null;
-      }
-    },
-    saveCache(data) {
-      this._fs.writeFileSync(this._cachePath, JSON.stringify(data), "utf8");
-    },
-
-    // --- Address resolution ---
-    async resolveAddress(street, houseNumber) {
-      const url = `https://umnewforms.bsr.de/p/de.bsr.adressen.app/plzSet/plzSet?searchQuery=${encodeURIComponent(street)}:::${encodeURIComponent(houseNumber)}`;
-      const res = await this._fetch(url);
-      const data = await res.json();
-      if (!Array.isArray(data) || data.length === 0) {
-        return null; // address not found
-      }
-      return data[0].value;
-    },
-
-    // --- Calendar fetch ---
-    async fetchPickupDates(addressKey) {
-      const months = this._getMonthRange();
-      const allDates = [];
-      for (const { year, month } of months) {
-        const mm = String(month).padStart(2, "0");
-        const url = `https://umnewforms.bsr.de/p/de.bsr.adressen.app/abfuhrEvents?filter=AddrKey eq '${addressKey}' and DateFrom eq datetime'${year}-${mm}-01T00:00:00' and DateTo eq datetime'${year}-${mm}-01T00:00:00'`;
-        const res = await this._fetch(url);
-        const data = await res.json();
-        const parsed = parsePickupDates(data);
-        allDates.push(...parsed);
-      }
-      return allDates;
-    },
-
-    _getMonthRange() {
-      const now = new Date();
-      const year = now.getFullYear();
-      const month = now.getMonth() + 1;
-      const next = month === 12 ? { year: year + 1, month: 1 } : { year, month: month + 1 };
-      return [{ year, month }, next];
-    },
-
-    // --- Main entry point ---
-    async socketNotificationReceived(notification, payload) {
-      if (notification !== "BSR_INIT_MODULE") {
-        return;
-      }
-
-      const validation = validateConfig(payload);
-      if (validation.error) {
-        this.sendSocketNotification("BSR_ERROR", {
-          message: validation.error,
-          type: "CONFIG_ERROR",
-        });
-        return;
-      }
-      this.config = validation.config;
-
-      if (this.requestLock) {
-        return;
-      }
-      this.requestLock = true;
-
-      try {
-        // 1. Load cache
-        const cache = this.loadCache();
-
-        // 2. If cache exists and address matches → send cached data immediately
-        if (cache && isCacheAddressMatch(cache, this.config)) {
-          this.addressKey = cache.addressKey;
-          this.currentData = cache.pickupDates;
-          this.sendSocketNotification("BSR_PICKUP_DATA", { dates: cache.pickupDates });
-
-          // If cache is still valid → schedule next update, done
-          if (
-            isCacheValid(cache, this.config, Date.now(), this.config.updateInterval ?? 86400000)
-          ) {
-            this.requestLock = false;
-            return;
-          }
-          // Otherwise fall through to refresh
-        } else if (cache && !isCacheAddressMatch(cache, this.config)) {
-          // Address changed → discard cache, re-resolve
-          this.addressKey = null;
-          this.currentData = null;
-        }
-
-        // 3. Resolve address if needed
-        if (!this.addressKey) {
-          const key = await this.resolveAddress(this.config.street, this.config.houseNumber);
-          if (!key) {
-            this.sendSocketNotification("BSR_ERROR", {
-              message: "Adresse nicht gefunden",
-              type: "ADDRESS_NOT_FOUND",
-            });
-            this.requestLock = false;
-            return;
-          }
-          this.addressKey = key;
-        }
-
-        // 4. Fetch pickup dates
-        const dates = await this.fetchPickupDates(this.addressKey);
-
-        // 5. Success
-        this.currentData = dates;
-        this.retryCount = 0;
-        this.isRetrying = false;
-        this.saveCache({
-          street: this.config.street,
-          houseNumber: this.config.houseNumber,
-          addressKey: this.addressKey,
-          pickupDates: dates,
-          lastFetchTimestamp: Date.now(),
-        });
-        this.sendSocketNotification("BSR_PICKUP_DATA", { dates });
-      } catch (err) {
-        // API error
-        this.isRetrying = true;
-        const delay = calculateRetryDelay(this.retryCount);
-        this.retryCount++;
-
-        if (this.currentData) {
-          // Keep showing cached data
-          this.sendSocketNotification("BSR_PICKUP_DATA", { dates: this.currentData });
-        } else {
-          this.sendSocketNotification("BSR_ERROR", {
-            message: err.message || "API nicht erreichbar",
-            type: "API_UNREACHABLE",
-          });
-        }
-
-        // Schedule retry (captured for test inspection)
-        this._lastScheduledRetryDelay = delay;
-      } finally {
-        this.requestLock = false;
-      }
-    },
-  };
-
-  return helper;
 }
 
 // ---------------------------------------------------------------------------
@@ -507,7 +299,7 @@ describe("BDD-Szenario 10: API nicht erreichbar mit gültigem Cache → gecachte
     const notifications = helper.getSentNotifications();
     const dataNotifs = notifications.filter((n) => n.notification === "BSR_PICKUP_DATA");
     expect(dataNotifs.length).toBeGreaterThanOrEqual(1);
-    expect(dataNotifs[0].payload.dates).toEqual(cache.pickupDates);
+    expect(dataNotifs[0].payload.dates).toMatchObject(cache.pickupDates);
   });
 
   it("Gegeben: Gültiger Cache + API nicht erreichbar — Dann: Retry geplant (isRetrying=true oder retryDelay gesetzt)", async () => {
@@ -632,7 +424,7 @@ describe("BDD-Szenario 11: API nicht erreichbar ohne Cache → Fehlermeldung + R
 // ---------------------------------------------------------------------------
 
 describe("BDD-Szenario 12: Cache abgelaufen + API nicht erreichbar → veraltete Daten als Fallback", () => {
-  it("Gegeben: Cache mit vergangenen Terminen + API nicht erreichbar — Dann: veraltete Daten gesendet", async () => {
+  it("Gegeben: Cache mit vergangenen Terminen + API nicht erreichbar — Dann: vergangene Termine nicht angezeigt", async () => {
     // Given: cache has only past dates (expired content) and interval also expired
     const staleCache = buildCache({
       lastFetchTimestamp: Date.now() - 86400000 - 1, // interval expired
@@ -664,13 +456,13 @@ describe("BDD-Szenario 12: Cache abgelaufen + API nicht erreichbar → veraltete
     // When
     await helper.socketNotificationReceived("BSR_INIT_MODULE", VALID_CONFIG);
 
-    // Then: stale cached data sent as fallback (Req 11.5 / Szenario 12)
+    // Then: cached data is the fallback (Req 11.5 / Szenario 12), but a pickup that
+    // already happened is never shown
     const notifications = helper.getSentNotifications();
     const dataNotifs = notifications.filter((n) => n.notification === "BSR_PICKUP_DATA");
     expect(dataNotifs.length).toBeGreaterThanOrEqual(1);
-    // The fallback data matches the stale cache
-    const sentDates = dataNotifs[dataNotifs.length - 1].payload.dates;
-    expect(sentDates).toEqual(staleCache.pickupDates);
+    expect(dataNotifs.every((n) => n.payload.dates.length === 0)).toBe(true);
+    expect(notifications.some((n) => n.notification === "BSR_ERROR")).toBe(false);
   });
 
   it("Gegeben: Cache abgelaufen + API nicht erreichbar — Dann: Retry geplant", async () => {
@@ -732,8 +524,8 @@ describe("BDD-Szenario 13: Cache vs. API-Daten → neue Daten überschreiben Cac
 
     // Then: cache written with new data
     expect(fsFn.writeFileSync).toHaveBeenCalled();
-    expect(writtenData.content.pickupDates).toBeDefined();
-    const newDates = writtenData.content.pickupDates;
+    expect(writtenData.content.providerDates).toBeDefined();
+    const newDates = writtenData.content.providerDates;
     expect(newDates.some((d) => d.date === newDateStr)).toBe(true);
   });
 
@@ -817,7 +609,7 @@ describe("BDD-Szenario 6: Cache beim Neustart → gecachte Termine sofort angeze
     const notifications = helper.getSentNotifications();
     const dataNotif = notifications.find((n) => n.notification === "BSR_PICKUP_DATA");
     expect(dataNotif).toBeDefined();
-    expect(dataNotif.payload.dates).toEqual(cache.pickupDates);
+    expect(dataNotif.payload.dates).toMatchObject(cache.pickupDates);
   });
 
   it("Gegeben: Gültige Cache-Datei + Intervall nicht abgelaufen — Dann: kein API-Aufruf", async () => {
@@ -1035,12 +827,12 @@ describe("Cache-Validierung im Socket-Kontext (Req 11.1, 11.3, 11.4, 11.6)", () 
 
   it("isCacheValid: frischer Cache mit zukünftigen Terminen → true (kein API-Aufruf nötig)", () => {
     const cache = buildCache({ lastFetchTimestamp: now - 1000 });
-    expect(isCacheValid(cache, VALID_CONFIG, now, INTERVAL)).toBe(true);
+    expect(isCacheValid(cache, now, INTERVAL)).toBe(true);
   });
 
   it("isCacheValid: abgelaufener Cache → false (API-Aufruf nötig)", () => {
     const cache = buildCache({ lastFetchTimestamp: now - INTERVAL - 1 });
-    expect(isCacheValid(cache, VALID_CONFIG, now, INTERVAL)).toBe(false);
+    expect(isCacheValid(cache, now, INTERVAL)).toBe(false);
   });
 
   it("isCacheValid: Cache ohne zukünftige Termine → false (auch wenn Intervall nicht abgelaufen)", () => {
@@ -1048,7 +840,7 @@ describe("Cache-Validierung im Socket-Kontext (Req 11.1, 11.3, 11.4, 11.6)", () 
       lastFetchTimestamp: now - 1000,
       pickupDates: [{ date: "2000-01-01", category: "HM" }],
     });
-    expect(isCacheValid(cache, VALID_CONFIG, now, INTERVAL)).toBe(false);
+    expect(isCacheValid(cache, now, INTERVAL)).toBe(false);
   });
 
   it("isCacheAddressMatch: gleiche Adresse → true", () => {

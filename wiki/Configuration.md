@@ -12,7 +12,7 @@ The only hard requirement: provide **either** a BSR `addressKey` **or** both `st
 | `houseNumber`     | `string`   | –                                           | Yes¹     | House number, e.g. `"12"` or `"4a"`.                                                                                               |
 | `addressKey`      | `string`   | –                                           | Yes¹     | BSR address key. When set, address lookup is skipped.                                                                              |
 | `dateFormat`      | `string`   | `"dd.MM.yyyy"`                              | No       | Supported tokens: `dd`, `MM`, `yyyy`, `yy`.                                                                                        |
-| `maxEntries`      | `number`   | `5`                                         | No       | Maximum number of upcoming dates displayed.                                                                                        |
+| `maxEntries`      | `number`   | `5`                                         | No       | Maximum number of upcoming dates displayed. Whole number, at least 1.                                                              |
 | `updateInterval`  | `number`   | `86400000`                                  | No       | Refresh interval in milliseconds. Valid range `60000`–`2147483647`. Default 24 h.                                                  |
 | `categories`      | `string[]` | `["BI","HM","LT","WS","WB","PP","GL","GW"]` | No       | Categories shown, across all providers. An empty or fully invalid list falls back to all categories. See [Categories](Categories). |
 | `debug`           | `boolean`  | `false`                                     | No       | Verbose node-helper logging for config, cache, API, provider, merge, retry, and scheduling decisions.                              |
@@ -120,7 +120,11 @@ Credentials go into `.env`, never into `config.js` — see [Berlin Recycling](Be
 
 - Dates from all enabled providers are merged and sorted chronologically, then trimmed to
   `maxEntries`.
-- Pickups today or tomorrow are highlighted.
+- Pickups today or tomorrow are highlighted. "Today" is the mirror's local date.
+- Past pickups are hidden, also from cached data. Just after midnight the list is
+  redrawn, so labels and the first entry move on without a refetch.
+- Only one instance of the module is supported. A second instance (for example a second
+  address) shares the helper and `cache.json` with the first and shows the same data.
 - Provider warnings (for example holiday shifts announced by BSR) are shown with the list.
 - Each category has a color and icon; BSR fractions use a bundled SVG, others fall back to
   a Font Awesome icon. See [Categories](Categories) for the full list and how to restyle.

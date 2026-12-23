@@ -1,13 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createRequire } from "node:module";
-import fs from "node:fs";
-import path from "node:path";
-import vm from "node:vm";
-import { fileURLToPath } from "node:url";
+import { loadHelper, requireFromNodeHelper } from "./helperHarness.js";
 
-const TEST_DIR = path.dirname(fileURLToPath(import.meta.url));
-const NODE_HELPER_FILE = path.resolve(TEST_DIR, "../../node_helper.js");
-const requireFromNodeHelper = createRequire(NODE_HELPER_FILE);
 const { getCacheKey } = requireFromNodeHelper("./utils.js");
 
 const VALID_CONFIG = {
@@ -44,22 +37,6 @@ function bsrCalendarResponse(date = "2099-06-15") {
       ],
     },
   };
-}
-
-function loadHelper() {
-  const source = fs.readFileSync(NODE_HELPER_FILE, "utf8");
-  const module = { exports: {} };
-  const localRequire = (request) => {
-    if (request === "node_helper") {
-      return { create: (definition) => definition };
-    }
-    return requireFromNodeHelper(request);
-  };
-  const wrapped = `(function (require, module, exports, __dirname, __filename) { ${source}\n})`;
-  const script = new vm.Script(wrapped, { filename: NODE_HELPER_FILE });
-  const fn = script.runInThisContext();
-  fn(localRequire, module, module.exports, path.dirname(NODE_HELPER_FILE), NODE_HELPER_FILE);
-  return module.exports;
 }
 
 function setupHelper({ executeApiCall, loadCache = () => null }) {

@@ -45,8 +45,8 @@ module.exports = NodeHelper.create({
   /** @type {string|null} Resolved address key */
   addressKey: null,
 
-  /** @type {Array|null} Last successfully fetched pickup dates */
-  currentData: null,
+  /** @type {Array|null} Raw provider dates last sent to the frontend */
+  providerDates: null,
 
   /**
    * Writes a prefixed message to stdout.
@@ -90,7 +90,7 @@ module.exports = NodeHelper.create({
     this.isRetrying = false;
     this.config = null;
     this.addressKey = null;
-    this.currentData = null;
+    this.providerDates = null;
 
     this.log("Node helper started");
   },
@@ -105,6 +105,13 @@ module.exports = NodeHelper.create({
    * @param {object} payload
    */
   async socketNotificationReceived(notification, payload) {
+    // Sent by the frontend after midnight: re-derive labels and drop past dates, no fetch.
+    if (notification === "BSR_REFRESH_DISPLAY") {
+      if (this.providerDates) {
+        this.sendPickupData(this.providerDates);
+      }
+      return;
+    }
     if (notification !== "BSR_INIT_MODULE") {
       return;
     }
@@ -130,15 +137,24 @@ module.exports = NodeHelper.create({
         `berlinRecycling=${this.config.berlinRecycling.enabled ? "enabled" : "disabled"}`
     );
 
-    // 2. Concurrency Guard — ignore if a fetch cycle is already running
+    await this._runLocked();
+  },
+
+  /**
+   * Runs one fetch cycle unless one is already running (Concurrency Guard).
+   * A skipped run is safe because every exit of `_fetchAndUpdate` schedules the next run.
+   * Unexpected errors start the retry cycle instead of escaping as unhandled rejections.
+   */
+  async _runLocked() {
     if (this.requestLock) {
-      this.debug("Fetch already running; ignoring duplicate init/update request");
+      this.debug("Fetch already running; ignoring duplicate request");
       return;
     }
     this.requestLock = true;
-
     try {
       await this._fetchAndUpdate();
+    } catch (err) {
+      this.handleApiError(err);
     } finally {
       this.requestLock = false;
     }
@@ -168,7 +184,7 @@ module.exports = NodeHelper.create({
       this.sendPickupData(cachedProviderDates);
 
       // If cache is still valid → schedule next update and stop
-      if (isCacheValid(cache, this.config, Date.now(), this.config.updateInterval)) {
+      if (isCacheValid(cache, Date.now(), this.config.updateInterval)) {
         this.debug("Cache valid; using cached data and scheduling next update");
         this.scheduleUpdate(this.config.updateInterval);
         return;
@@ -179,7 +195,7 @@ module.exports = NodeHelper.create({
       this.debug("Cache address mismatch; discarding cached address/data");
       // Address changed → discard cache, re-resolve
       this.addressKey = null;
-      this.currentData = null;
+      this.providerDates = null;
     } else {
       this.debug("No cache available");
     }
@@ -201,11 +217,15 @@ module.exports = NodeHelper.create({
         }
 
         if (!key) {
-          this.warn(`BSR address not found for ${this.config.street} ${this.config.houseNumber}`);
+          this.warn("BSR address not found for the configured street and house number");
           this.sendSocketNotification("BSR_ERROR", {
             message: "Adresse nicht gefunden",
             type: "ADDRESS_NOT_FOUND",
           });
+          // Not an outage: end any retry cycle and look again at the regular interval.
+          this.isRetrying = false;
+          this.retryCount = 0;
+          this.scheduleUpdate(this.config.updateInterval);
           return;
         }
 
@@ -332,13 +352,23 @@ module.exports = NodeHelper.create({
    * @returns {Array} Display-ready pickup dates
    */
   prepareDisplayDates(providerDates) {
-    const dates = mergeProviderDates([providerDates], this.config.categories);
+    const today = utils.getTodayISO();
+    const dates = utils.filterPastDates(
+      mergeProviderDates([providerDates], this.config.categories),
+      today
+    );
     this.debug(`Merged and filtered to ${dates.length} dates`);
 
     return dates.map((d) => {
       const categoryInfo = utils.CATEGORY_MAP[d.category];
       const svgContent = categoryInfo ? utils.loadSvgIcon(ICONS_DIR, categoryInfo.svgFile) : null;
-      return { ...d, svgIcon: svgContent };
+      const label = utils.getRelativeLabel(d.date, today);
+      return {
+        ...d,
+        svgIcon: svgContent,
+        label,
+        dateText: label ?? utils.formatDate(d.date, this.config.dateFormat),
+      };
     });
   },
 
@@ -349,7 +379,7 @@ module.exports = NodeHelper.create({
    */
   sendPickupData(providerDates) {
     const datesWithIcons = this.prepareDisplayDates(providerDates);
-    this.currentData = datesWithIcons;
+    this.providerDates = providerDates;
     this.sendSocketNotification("BSR_PICKUP_DATA", { dates: datesWithIcons });
     this.debug("Sent pickup data to frontend");
     return datesWithIcons;
@@ -357,7 +387,7 @@ module.exports = NodeHelper.create({
 
   /**
    * Executes a single HTTP request with a 30-second timeout.
-   * Unknown options are passed straight through to `node-fetch`.
+   * Unknown options are passed straight through to the built-in `fetch`.
    * @param {string} url
    * @param {object} [options]
    * @param {boolean} [options.allowRedirectStatus=false] - Treat 3xx as success instead of an error
@@ -373,7 +403,6 @@ module.exports = NodeHelper.create({
     const timeoutId = setTimeout(() => controller.abort(), 30000);
 
     try {
-      const fetch = require("node-fetch");
       const {
         allowRedirectStatus = false,
         includeHeaders = false,
@@ -392,8 +421,7 @@ module.exports = NodeHelper.create({
       }
       return {
         body,
-        cookies:
-          typeof res.headers.raw === "function" ? (res.headers.raw()["set-cookie"] ?? []) : [],
+        cookies: res.headers.getSetCookie(),
         headers: Object.fromEntries(res.headers.entries()),
         status: res.status,
         url: res.url,
@@ -454,14 +482,19 @@ module.exports = NodeHelper.create({
 
     // Persist to cache. Only raw provider dates are stored; display dates are derived
     // on read so category/icon changes take effect without a refetch.
-    this.saveCache({
-      cacheKey: utils.getCacheKey(this.config),
-      street: this.config.street,
-      houseNumber: this.config.houseNumber,
-      addressKey: this.addressKey,
-      providerDates,
-      lastFetchTimestamp: Date.now(),
-    });
+    // A failed write (read-only dir, full disk) only costs a refetch after restart.
+    try {
+      this.saveCache({
+        cacheKey: utils.getCacheKey(this.config),
+        street: this.config.street,
+        houseNumber: this.config.houseNumber,
+        addressKey: this.addressKey,
+        providerDates,
+        lastFetchTimestamp: Date.now(),
+      });
+    } catch (err) {
+      this.warn(`Could not write cache: ${err.message}`);
+    }
 
     // Restart regular update interval
     this.scheduleUpdate(this.config.updateInterval);
@@ -483,18 +516,23 @@ module.exports = NodeHelper.create({
     const delay = utils.calculateRetryDelay(this.retryCount);
     this.retryCount++;
     this.warn(
-      `API error: ${error.message || "API nicht erreichbar"}; retry #${this.retryCount} in ${Math.round(
+      `API error: ${error.message || "unknown"}; retry #${this.retryCount} in ${Math.round(
         delay / 60000
       )} minutes`
     );
 
-    // If we have cached data, keep showing it; otherwise send an error
-    if (this.currentData) {
-      this.sendSocketNotification("BSR_PICKUP_DATA", { dates: this.currentData });
+    // If we have cached data, keep showing it; otherwise send an error.
+    // Text on the mirror is German like the rest of the UI; details stay in the log.
+    if (this.providerDates) {
+      this.sendPickupData(this.providerDates);
     } else {
+      const type = error.type || "API_UNREACHABLE";
       this.sendSocketNotification("BSR_ERROR", {
-        message: error.message || "API nicht erreichbar",
-        type: error.type || "API_UNREACHABLE",
+        message:
+          type === "API_TIMEOUT"
+            ? "Abfuhrtermine: Zeitüberschreitung, neuer Versuch folgt"
+            : "Abfuhrtermine nicht erreichbar, neuer Versuch folgt",
+        type,
       });
     }
 
@@ -519,17 +557,9 @@ module.exports = NodeHelper.create({
       clearTimeout(this.updateTimer);
     }
 
-    this.updateTimer = setTimeout(async () => {
+    this.updateTimer = setTimeout(() => {
       this.updateTimer = null;
-      if (this.requestLock) {
-        return;
-      }
-      this.requestLock = true;
-      try {
-        await this._fetchAndUpdate();
-      } finally {
-        this.requestLock = false;
-      }
+      this._runLocked();
     }, interval);
     this.debug(`Scheduled next regular update in ${Math.round(interval / 60000)} minutes`);
   },
@@ -543,17 +573,9 @@ module.exports = NodeHelper.create({
       clearTimeout(this.retryTimer);
     }
 
-    this.retryTimer = setTimeout(async () => {
+    this.retryTimer = setTimeout(() => {
       this.retryTimer = null;
-      if (this.requestLock) {
-        return;
-      }
-      this.requestLock = true;
-      try {
-        await this._fetchAndUpdate();
-      } finally {
-        this.requestLock = false;
-      }
+      this._runLocked();
     }, delay);
     this.debug(`Scheduled retry in ${Math.round(delay / 60000)} minutes`);
   },

@@ -11,7 +11,27 @@
 
 import { describe, it } from "vitest";
 import * as fc from "fast-check";
-import { parsePickupDates, serializePickupDate, CATEGORY_MAP } from "../../utils.js";
+import { parsePickupDates, CATEGORY_MAP } from "../../utils.js";
+
+/** Serializes a PickupDate back into a BSR API CalendarEventsResponse-like structure. */
+function serializePickupDate(pickupDate) {
+  const [yyyy, mm, dd] = pickupDate.date.split("-");
+  return {
+    dates: {
+      [pickupDate.date]: [
+        {
+          category: pickupDate.category,
+          serviceDay: "",
+          serviceDate_actual: `${dd}.${mm}.${yyyy}`,
+          serviceDate_regular: `${dd}.${mm}.${yyyy}`,
+          rhythm: "",
+          warningText: pickupDate.warningText,
+          disposalComp: pickupDate.disposalCompany,
+        },
+      ],
+    },
+  };
+}
 
 // **Validates: Requirements 3.1, 9.3**
 

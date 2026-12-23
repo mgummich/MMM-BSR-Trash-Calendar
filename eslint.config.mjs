@@ -21,6 +21,8 @@ export default [
         clearInterval: "readonly",
         fetch: "readonly",
         AbortController: "readonly",
+        Response: "readonly",
+        Headers: "readonly",
         // MagicMirror² globals
         Module: "readonly",
         Log: "readonly",

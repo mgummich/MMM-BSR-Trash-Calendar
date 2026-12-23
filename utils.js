@@ -69,7 +69,7 @@ function parsePickupDates(apiResponse, today) {
     throw new Error("Invalid API response: 'dates' must be a non-null object");
   }
 
-  const todayStr = today ?? new Date().toISOString().slice(0, 10);
+  const todayStr = today ?? getTodayISO();
   const result = [];
 
   for (const [, entries] of Object.entries(dates)) {
@@ -104,6 +104,19 @@ function parsePickupDates(apiResponse, today) {
   }
 
   return sortByDate(filterPastDates(result, todayStr));
+}
+
+/**
+ * Returns the local calendar date as "YYYY-MM-DD".
+ * Local, not UTC: pickups are Berlin dates and the mirror runs on Berlin time, so
+ * `toISOString()` would still report yesterday between 00:00 and 01:00/02:00.
+ * @param {Date} [now] - Reference date (defaults to the current time)
+ * @returns {string}
+ */
+function getTodayISO(now = new Date()) {
+  const mm = String(now.getMonth() + 1).padStart(2, "0");
+  const dd = String(now.getDate()).padStart(2, "0");
+  return `${now.getFullYear()}-${mm}-${dd}`;
 }
 
 /**
@@ -202,7 +215,7 @@ function validateConfig(config) {
     if (!hasAddressKey && !hasHouseNumber) {
       missing.push("houseNumber");
     }
-    return { error: `Missing required parameters: ${missing.join(", ")}` };
+    return { error: `Fehlende Konfiguration: ${missing.join(", ")}` };
   }
 
   if (
@@ -213,8 +226,16 @@ function validateConfig(config) {
       config.updateInterval > 2147483647)
   ) {
     return {
-      error: "Invalid updateInterval: must be a safe integer between 60000 and 2147483647",
+      error: "Ungültiges updateInterval: ganze Zahl zwischen 60000 und 2147483647 erwartet",
     };
+  }
+
+  if (
+    config.maxEntries !== undefined &&
+    config.maxEntries !== null &&
+    (!Number.isSafeInteger(config.maxEntries) || config.maxEntries < 1)
+  ) {
+    return { error: "Ungültiges maxEntries: ganze Zahl ab 1 erwartet" };
   }
 
   const berlinRecycling = {
@@ -262,31 +283,6 @@ function getCacheKey(config) {
 }
 
 /**
- * Serializes a PickupDate back into a BSR API CalendarEventsResponse-like structure.
- * Used for round-trip testing.
- * @param {PickupDate} pickupDate
- * @returns {{ dates: { [date: string]: Array<object> } }}
- */
-function serializePickupDate(pickupDate) {
-  const [yyyy, mm, dd] = pickupDate.date.split("-");
-  return {
-    dates: {
-      [pickupDate.date]: [
-        {
-          category: pickupDate.category,
-          serviceDay: "",
-          serviceDate_actual: `${dd}.${mm}.${yyyy}`,
-          serviceDate_regular: `${dd}.${mm}.${yyyy}`,
-          rhythm: "",
-          warningText: pickupDate.warningText,
-          disposalComp: pickupDate.disposalCompany,
-        },
-      ],
-    },
-  };
-}
-
-/**
  * Reads the raw provider dates out of a cache object.
  * Falls back to the legacy `pickupDates` field so caches written by older versions
  * keep working, and returns an empty array when neither field is usable.
@@ -304,16 +300,15 @@ function getCachedProviderDates(cache) {
  * Checks whether the cache is still valid: the update interval has not expired
  * and the cache still contains at least one date that is not in the past.
  * @param {CacheData} cache
- * @param {object} _config - Module configuration (unused, kept for API consistency)
  * @param {number} now - Current Unix timestamp in ms
  * @param {number} interval - Update interval in ms
  * @returns {boolean}
  */
-function isCacheValid(cache, _config, now, interval) {
+function isCacheValid(cache, now, interval) {
   if (now - cache.lastFetchTimestamp >= interval) {
     return false;
   }
-  const today = new Date(now).toISOString().slice(0, 10);
+  const today = getTodayISO(new Date(now));
   const hasFuture = getCachedProviderDates(cache).some((d) => d.date >= today);
   return hasFuture;
 }
@@ -434,10 +429,10 @@ module.exports = {
   sortByDate,
   filterPastDates,
   formatDate,
+  getTodayISO,
   getRelativeLabel,
   getCategoryDisplay,
   validateConfig,
-  serializePickupDate,
   isCacheValid,
   isCacheAddressMatch,
   calculateRetryDelay,

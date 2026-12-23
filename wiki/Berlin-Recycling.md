@@ -87,6 +87,7 @@ Error types you may see in debug logs:
 
 - It does not use `addressKey`. The portal account determines the address.
 - It does not read `street` / `houseNumber`.
-- It does not support multiple accounts; one account per module instance.
+- It does not support multiple accounts. Only one module instance is supported, so there
+  is one account per mirror.
 
 Not getting dates? → [Troubleshooting](Troubleshooting).
