@@ -166,6 +166,11 @@ describe("BDD-Szenario 8: Ungültige API-Antwort erzeugt definierten Fehler", ()
     expect(() => parsePickupDates(response)).toThrow();
   });
 
+  it.each(["2099-01-05", "1.1.2099", 5])("rejects the malformed date %j", (date) => {
+    const response = { dates: { a: [{ category: "HM", serviceDate_actual: date }] } };
+    expect(() => parsePickupDates(response, "2000-01-01")).toThrow("dd.MM.yyyy");
+  });
+
   it("Gegeben: Eintrag ohne serviceDate_actual — Dann: Error wird geworfen", () => {
     const response = {
       dates: {

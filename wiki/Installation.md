@@ -14,14 +14,12 @@
 ```bash
 cd ~/MagicMirror/modules
 git clone https://github.com/mgummich/MMM-BSR-TrashCalendar.git MMM-BSR-Trash-Calendar
-cd MMM-BSR-Trash-Calendar
-npm install --omit=dev
 ```
 
 The directory name **must** be `MMM-BSR-Trash-Calendar` — MagicMirror² resolves modules by
 directory name, and the repository name differs from it.
 
-Use plain `npm install` (without `--omit=dev`) only when you intend to run lint, format,
+The module has no runtime dependencies. Run `npm install` only when you intend to run lint, format,
 or the test suite. See [Development](Development).
 
 ## Configure
@@ -67,7 +65,6 @@ npm run start
 ```bash
 cd ~/MagicMirror/modules/MMM-BSR-Trash-Calendar
 git pull
-npm install --omit=dev
 pm2 restart MagicMirror
 ```
 

@@ -3,9 +3,9 @@
  * Integration tests for node_helper.js socket communication.
  *
  * Strategy: node_helper.js is a CommonJS module that depends on the MagicMirror
- * `node_helper` base and `node-fetch`. We test its behaviour by:
+ * `node_helper` base and `fetch`. We test its behaviour by:
  *   loading the real node_helper.js through ./helperHarness.js, with the
- *   `node_helper` base, `node-fetch`, cache file I/O and timers replaced.
+ *   `node_helper` base, `fetch`, cache file I/O and timers replaced.
  *
  * Each test drives the helper through socketNotificationReceived("BSR_INIT_MODULE")
  * and asserts the resulting sendSocketNotification calls.

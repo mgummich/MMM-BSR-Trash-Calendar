@@ -38,7 +38,6 @@ const CALENDAR_URL = (addressKey, year, month) => {
  * Fetches a URL with a 30s timeout. Returns parsed JSON.
  */
 async function fetchWithTimeout(url, timeoutMs = 30000) {
-  const fetch = require("node-fetch");
   const controller = new AbortController();
   const id = setTimeout(() => controller.abort(), timeoutMs);
   try {

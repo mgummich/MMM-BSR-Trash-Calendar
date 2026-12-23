@@ -9,7 +9,15 @@
 
 const NodeHelper = require("node_helper");
 const path = require("path");
-require("dotenv").config({ path: path.join(__dirname, ".env"), quiet: true });
+
+try {
+  process.loadEnvFile(path.join(__dirname, ".env"));
+} catch (err) {
+  // .env is optional; only Berlin Recycling needs it.
+  if (err.code !== "ENOENT") {
+    console.warn(`[MMM-BSR-Trash-Calendar] Could not read .env: ${err.message}`);
+  }
+}
 
 const utils = require("./utils.js");
 const { resolveBsrAddress, fetchBsrPickupDates } = require("./providers/bsr.js");
@@ -21,7 +29,7 @@ const ICONS_DIR = path.join(__dirname, "icons");
 
 module.exports = NodeHelper.create({
   // ---------------------------------------------------------------------------
-  // State variables (design.md §2 Backend)
+  // State variables
   // ---------------------------------------------------------------------------
 
   /** @type {boolean} Concurrency Guard — prevents parallel API calls */
@@ -186,7 +194,10 @@ module.exports = NodeHelper.create({
       // If cache is still valid → schedule next update and stop
       if (isCacheValid(cache, Date.now(), this.config.updateInterval)) {
         this.debug("Cache valid; using cached data and scheduling next update");
-        this.scheduleUpdate(this.config.updateInterval);
+        // Only wait for the time left, so a restart or an early timer does not skip a refresh.
+        const { updateInterval } = this.config;
+        const remaining = updateInterval - (Date.now() - cache.lastFetchTimestamp);
+        this.scheduleUpdate(Math.max(1000, Math.min(updateInterval, remaining)));
         return;
       }
       this.debug("Cache stale; refreshing provider data");
@@ -212,20 +223,21 @@ module.exports = NodeHelper.create({
           this.debug(`Resolving BSR address for ${this.config.street} ${this.config.houseNumber}`);
           key = await this.resolveAddress(this.config.street, this.config.houseNumber);
         } catch (err) {
-          this.handleApiError(err);
+          if (err.type === "ADDRESS_AMBIGUOUS") {
+            this.warn(err.message);
+            this.handleAddressError(
+              err.type,
+              "Adresse nicht eindeutig, addressKey nötig (siehe Log)"
+            );
+          } else {
+            this.handleApiError(err);
+          }
           return;
         }
 
         if (!key) {
           this.warn("BSR address not found for the configured street and house number");
-          this.sendSocketNotification("BSR_ERROR", {
-            message: "Adresse nicht gefunden",
-            type: "ADDRESS_NOT_FOUND",
-          });
-          // Not an outage: end any retry cycle and look again at the regular interval.
-          this.isRetrying = false;
-          this.retryCount = 0;
-          this.scheduleUpdate(this.config.updateInterval);
+          this.handleAddressError("ADDRESS_NOT_FOUND", "Adresse nicht gefunden");
           return;
         }
 
@@ -235,16 +247,16 @@ module.exports = NodeHelper.create({
     }
 
     // 5. Fetch pickup dates for current + next month
-    let providerDates;
+    let result;
     try {
-      providerDates = await this.fetchEnabledProviderDates(cachedProviderDates);
+      result = await this.fetchEnabledProviderDates(cachedProviderDates);
     } catch (err) {
       this.handleApiError(err);
       return;
     }
 
     // 6. Success
-    this.handleApiSuccess(providerDates);
+    this.handleApiSuccess(result.dates, result.complete);
   },
 
   // ---------------------------------------------------------------------------
@@ -303,10 +315,11 @@ module.exports = NodeHelper.create({
    * When an optional provider fails, its dates from the previous cache are reused so a
    * temporary outage does not erase that provider from the cache and the display.
    * @param {Array} cachedProviderDates - Raw provider dates from the current cache
-   * @returns {Promise<Array>}
+   * @returns {Promise<{dates: Array, complete: boolean}>} `complete` is false if a provider failed
    */
   async fetchEnabledProviderDates(cachedProviderDates = []) {
     const groups = [];
+    let complete = true;
     for (const provider of this.getEnabledProviders()) {
       this.debug(`Fetching ${provider.name} pickup dates`);
       let dates;
@@ -316,6 +329,7 @@ module.exports = NodeHelper.create({
         if (provider.required) {
           throw err;
         }
+        complete = false;
         dates = cachedProviderDates.filter((d) => d.provider === provider.id);
         this.warn(
           `${provider.name} fetch failed: ${err.message}; keeping ${dates.length} cached dates`
@@ -325,7 +339,7 @@ module.exports = NodeHelper.create({
       groups.push(dates);
     }
 
-    return groups.flat();
+    return { dates: groups.flat(), complete };
   },
 
   /**
@@ -466,8 +480,9 @@ module.exports = NodeHelper.create({
    * Called on successful data fetch.
    * Resets retry state, saves cache, sends data to frontend, schedules next update.
    * @param {Array} providerDates
+   * @param {boolean} [complete=true] - False when an optional provider failed
    */
-  handleApiSuccess(providerDates) {
+  handleApiSuccess(providerDates, complete = true) {
     this.retryCount = 0;
     this.isRetrying = false;
 
@@ -490,13 +505,27 @@ module.exports = NodeHelper.create({
         houseNumber: this.config.houseNumber,
         addressKey: this.addressKey,
         providerDates,
-        lastFetchTimestamp: Date.now(),
+        // 0 marks the cache stale, so a restart (e.g. after fixing .env) fetches again.
+        lastFetchTimestamp: complete ? Date.now() : 0,
       });
     } catch (err) {
       this.warn(`Could not write cache: ${err.message}`);
     }
 
     // Restart regular update interval
+    this.scheduleUpdate(this.config.updateInterval);
+  },
+
+  /**
+   * Reports an address the user has to fix in the configuration. Not an outage, so this
+   * ends any retry cycle and looks again at the regular interval.
+   * @param {string} type
+   * @param {string} message - German text shown on the mirror
+   */
+  handleAddressError(type, message) {
+    this.sendSocketNotification("BSR_ERROR", { message, type });
+    this.isRetrying = false;
+    this.retryCount = 0;
     this.scheduleUpdate(this.config.updateInterval);
   },
 
