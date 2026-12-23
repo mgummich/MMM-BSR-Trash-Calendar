@@ -16,7 +16,7 @@ fixed:
 
 ```bash
 cd ~/MagicMirror/modules/MMM-BSR-Trash-Calendar
-git pull && npm install --omit=dev
+git pull
 ```
 
 ## Reporting a vulnerability
@@ -87,6 +87,6 @@ on the Wiki.
 
 ## Supply chain
 
-Runtime dependencies are kept to a minimum (`dotenv`, `node-fetch`). Dependabot security
+The module has no runtime dependencies, only development ones. Dependabot security
 updates and secret scanning with push protection are enabled, CodeQL analyses every pull
 request, and GitHub Actions are pinned to commit SHAs — a test asserts that pinning.

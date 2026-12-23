@@ -15,7 +15,7 @@ Module.register("MMM-BSR-Trash-Calendar", {
     maxEntries: 5,
     updateInterval: 86400000,
     debug: false,
-    categories: ["BI", "HM", "LT", "WS", "WB"],
+    categories: ["BI", "HM", "LT", "WS", "WB", "PP", "GL", "GW"],
     berlinRecycling: {
       enabled: false,
       usePortal: true,
@@ -53,7 +53,7 @@ Module.register("MMM-BSR-Trash-Calendar", {
    * @returns {string[]}
    */
   getStyles() {
-    return ["MMM-BSR-Trash-Calendar.css"];
+    return ["font-awesome.css", "MMM-BSR-Trash-Calendar.css"];
   },
 
   /**

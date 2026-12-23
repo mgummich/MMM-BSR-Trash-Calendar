@@ -4,7 +4,19 @@ import { resolveBsrAddress, fetchBsrPickupDates } from "../../providers/bsr.js";
 import * as utils from "../../utils.js";
 
 describe("BSR provider", () => {
-  it("resolves first address value", async () => {
+  it("rejects ambiguous addresses and lists every match", async () => {
+    const execute = vi.fn().mockResolvedValue([
+      { value: "KEY_A", label: "Bergmannstr. 1, 10961 Berlin" },
+      { value: "KEY_B", label: "Bergmannstr. 1, 14163 Berlin" },
+    ]);
+
+    await expect(resolveBsrAddress(execute, "Bergmannstr.", "1")).rejects.toMatchObject({
+      type: "ADDRESS_AMBIGUOUS",
+      message: expect.stringMatching(/10961.*KEY_A.*14163.*KEY_B/),
+    });
+  });
+
+  it("resolves a single address match", async () => {
     const execute = vi.fn().mockResolvedValue([{ value: "10965_Bergmannstr._12" }]);
 
     await expect(resolveBsrAddress(execute, "Bergmannstr.", "12")).resolves.toBe(

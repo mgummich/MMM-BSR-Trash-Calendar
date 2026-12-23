@@ -86,6 +86,8 @@ describe("Berlin Recycling node_helper orchestration", () => {
     expect(notifications.some((n) => n.notification === "BSR_ERROR")).toBe(false);
     expect(data).toHaveLength(1);
     expect(data[0]).toMatchObject({ category: "HM", disposalCompany: "BSR" });
+    // Stale on purpose: a restart after adding credentials must fetch again.
+    expect(helper.saveCache.mock.calls.at(-1)[0].lastFetchTimestamp).toBe(0);
   });
 
   it("keeps BSR output when Berlin Recycling fails", async () => {

@@ -86,7 +86,11 @@ function parsePickupDates(apiResponse, today) {
       }
 
       // Convert "dd.MM.yyyy" → "YYYY-MM-DD"
-      const [dd, mm, yyyy] = entry.serviceDate_actual.split(".");
+      const match = /^(\d{2})\.(\d{2})\.(\d{4})$/.exec(entry.serviceDate_actual);
+      if (!match) {
+        throw new Error("Invalid API response: 'serviceDate_actual' is not dd.MM.yyyy");
+      }
+      const [, dd, mm, yyyy] = match;
       const isoDate = `${yyyy}-${mm}-${dd}`;
 
       const categoryInfo = CATEGORY_MAP[entry.category];
@@ -204,8 +208,10 @@ function getCategoryDisplay(code) {
 function validateConfig(config) {
   const hasAddressKey = config && typeof config.addressKey === "string" && config.addressKey !== "";
   const hasStreet = config && typeof config.street === "string" && config.street !== "";
-  const hasHouseNumber =
-    config && typeof config.houseNumber === "string" && config.houseNumber !== "";
+  const houseNumber = Number.isSafeInteger(config?.houseNumber)
+    ? String(config.houseNumber)
+    : config?.houseNumber;
+  const hasHouseNumber = typeof houseNumber === "string" && houseNumber !== "";
 
   if (!hasAddressKey && !(hasStreet && hasHouseNumber)) {
     const missing = [];
@@ -238,6 +244,14 @@ function validateConfig(config) {
     return { error: "Ungültiges maxEntries: ganze Zahl ab 1 erwartet" };
   }
 
+  if (
+    config.categories !== undefined &&
+    config.categories !== null &&
+    !Array.isArray(config.categories)
+  ) {
+    return { error: 'Ungültige categories: Liste erwartet, z. B. ["HM", "BI"]' };
+  }
+
   const berlinRecycling = {
     enabled: config.berlinRecycling?.enabled ?? false,
     usePortal: config.berlinRecycling?.usePortal ?? true,
@@ -248,7 +262,7 @@ function validateConfig(config) {
       ...config,
       addressKey: config.addressKey || null,
       street: config.street || "",
-      houseNumber: config.houseNumber || "",
+      houseNumber: houseNumber || "",
       dateFormat: config.dateFormat || "dd.MM.yyyy",
       maxEntries: config.maxEntries ?? 5,
       updateInterval: config.updateInterval ?? 86400000,
@@ -276,7 +290,8 @@ function getCacheKey(config) {
   };
 
   return JSON.stringify({
-    version: 2,
+    // 3: discards address keys that older versions guessed from ambiguous lookups
+    version: 3,
     address,
     providers,
   });
@@ -286,14 +301,13 @@ function getCacheKey(config) {
  * Reads the raw provider dates out of a cache object.
  * Falls back to the legacy `pickupDates` field so caches written by older versions
  * keep working, and returns an empty array when neither field is usable.
+ * Damaged entries are dropped so they cannot break rendering on every start.
  * @param {CacheData} cache
  * @returns {PickupDate[]}
  */
 function getCachedProviderDates(cache) {
-  if (Array.isArray(cache.providerDates)) {
-    return cache.providerDates;
-  }
-  return Array.isArray(cache.pickupDates) ? cache.pickupDates : [];
+  const dates = [cache.providerDates, cache.pickupDates].find(Array.isArray) ?? [];
+  return dates.filter((d) => typeof d?.date === "string");
 }
 
 /**
@@ -305,7 +319,8 @@ function getCachedProviderDates(cache) {
  * @returns {boolean}
  */
 function isCacheValid(cache, now, interval) {
-  if (now - cache.lastFetchTimestamp >= interval) {
+  // Negated so a missing or damaged timestamp (NaN) counts as expired.
+  if (!(now - cache.lastFetchTimestamp < interval)) {
     return false;
   }
   const today = getTodayISO(new Date(now));

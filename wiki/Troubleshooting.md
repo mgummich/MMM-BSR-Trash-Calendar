@@ -5,6 +5,7 @@
 | Symptom                              | Most likely fix                                                                     |
 | ------------------------------------ | ----------------------------------------------------------------------------------- |
 | `Adresse nicht gefunden`             | Street spelling — check it against the BSR site, or configure `addressKey` directly |
+| `Adresse nicht eindeutig`            | Street exists in several districts — copy the right `addressKey` from the log       |
 | Module stays empty on first start    | Enable `debug: true` and read the log; a retry is already scheduled                 |
 | Dates are stale                      | Delete `cache.json` and restart                                                     |
 | No Berlin Recycling dates            | Both flags true, `.env` present, BR codes in `categories`, restarted                |
@@ -48,6 +49,12 @@ picky about spelling and about house-number suffixes.
    ```
 
 The address key is BSR-only; it has no effect on Berlin Recycling.
+
+## BSR address is ambiguous
+
+Berlin reuses street names: `Bergmannstr. 1` exists in Kreuzberg and in Zehlendorf. The
+module does not guess. It shows `Adresse nicht eindeutig` and logs every match with its
+postcode and key. Copy the `addressKey` of your address into the config and restart.
 
 ## Dates do not refresh when expected
 
@@ -96,15 +103,14 @@ An unavailable portal never stops BSR dates from displaying. See
 
 - Is the directory named exactly `MMM-BSR-Trash-Calendar`? MagicMirror resolves modules by
   directory name, and it differs from the repository name.
-- Did `npm install --omit=dev` run **inside** the module directory?
 - Is the Node version `>=24.0.0` (`node -v`)?
 - Is the module entry inside the `modules` array in `config.js`, with a valid `position`?
 
 ## Icons are missing or wrong
 
-BSR categories ship bundled SVGs. Berlin Recycling categories fall back to Font Awesome,
-which MagicMirror² provides — if those icons are blank, the problem is in the MagicMirror
-installation, not this module. See [Categories](Categories).
+BSR categories ship bundled SVGs. Berlin Recycling categories use Font Awesome,
+which the module requests from MagicMirror² — if those icons are blank, check that
+MagicMirror itself is installed completely. See [Categories](Categories).
 
 ## Still stuck?
 

@@ -108,6 +108,16 @@ describe("validateConfig", () => {
     });
   });
 
+  it("accepts a numeric houseNumber as text", () => {
+    expect(validateConfig({ street: "Bergmannstr.", houseNumber: 12 }).config.houseNumber).toBe(
+      "12"
+    );
+  });
+
+  it.each(["HM", {}, 5])("rejects non-list categories %j", (categories) => {
+    expect(validateConfig({ addressKey: "KEY", categories }).error).toContain("categories");
+  });
+
   // Standard values for optional parameters
   describe("Standardwerte für optionale Parameter", () => {
     it("should return config with defaults when only required fields are provided", () => {

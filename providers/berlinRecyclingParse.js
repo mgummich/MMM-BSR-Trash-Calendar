@@ -84,18 +84,7 @@ function toBerlinRecyclingPickupDates(rows, today = getTodayISO()) {
   return sortByDate(filterPastDates(dates, today));
 }
 
-/**
- * Parses the simple `{ dates: [...] }` shape into PickupDate objects.
- * @param {{dates?: Array<object>}} response
- * @param {string} [today] - ISO date string "YYYY-MM-DD" (defaults to the local date)
- * @returns {import("../utils.js").PickupDate[]} Future dates only, sorted ascending
- */
-function parseBerlinRecyclingDateList(response, today) {
-  return toBerlinRecyclingPickupDates(Array.isArray(response?.dates) ? response.dates : [], today);
-}
-
 module.exports = {
   mapBerlinRecyclingCategory,
-  parseBerlinRecyclingDateList,
   toBerlinRecyclingPickupDates,
 };

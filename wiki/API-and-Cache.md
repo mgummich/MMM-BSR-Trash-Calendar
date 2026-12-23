@@ -29,6 +29,8 @@ GET https://umapi.bsr.de/p/de.bsr.adressen.app/plzSet/plzSet
     ?searchQuery={street}:::{houseNumber}
 ```
 
+Several matches are an error: the module logs them all and asks for an `addressKey`.
+
 **Pickup dates:**
 
 ```text
@@ -49,7 +51,7 @@ Filter values are URL-encoded before the request is sent.
 
 ```json
 {
-  "cacheKey": "{\"version\":2,\"address\":{...},\"providers\":{...}}",
+  "cacheKey": "{\"version\":3,\"address\":{...},\"providers\":{...}}",
   "street": "Bergmannstr.",
   "houseNumber": "12",
   "addressKey": "10965_Bergmannstr._12",
@@ -74,6 +76,7 @@ upgraded to the current format on the next successful fetch.
 - the set of enabled providers changed,
 - `updateInterval` has elapsed,
 - `cache.json` is missing, unreadable, or corrupted,
+- an optional provider failed in the last fetch and MagicMirror was restarted,
 - no future pickup dates remain.
 
 ### Forcing fresh data

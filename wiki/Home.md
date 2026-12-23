@@ -31,7 +31,6 @@
 ```bash
 cd ~/MagicMirror/modules
 git clone https://github.com/mgummich/MMM-BSR-TrashCalendar.git MMM-BSR-Trash-Calendar
-cd MMM-BSR-Trash-Calendar && npm install --omit=dev
 ```
 
 ```javascript

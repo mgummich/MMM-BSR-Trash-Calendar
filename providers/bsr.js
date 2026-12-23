@@ -9,12 +9,13 @@ const { URL } = require("node:url");
 
 /**
  * Resolves a street address to a BSR address key.
- * Picks the first match returned by the API.
+ * Berlin reuses street names across districts, so several matches are an error, not a guess.
  * @param {(url: string, options?: object) => Promise<any>} executeApiCall - HTTP executor
  * @param {string} street - Street name, e.g. "Hauptstraße"
  * @param {string} houseNumber - House number, e.g. "12a"
  * @returns {Promise<string|null>} Address key, or null if the API returned no match
- * @throws {Error} Propagates HTTP/timeout errors from `executeApiCall`
+ * @throws {Error} With `type: "ADDRESS_AMBIGUOUS"` listing all matches when there are several,
+ *   or an HTTP/timeout error propagated from `executeApiCall`
  */
 async function resolveBsrAddress(executeApiCall, street, houseNumber) {
   const url =
@@ -25,6 +26,13 @@ async function resolveBsrAddress(executeApiCall, street, houseNumber) {
 
   if (!Array.isArray(data) || data.length === 0) {
     return null;
+  }
+
+  if (data.length > 1) {
+    const matches = data.map(({ label, value }) => `${label} → addressKey: "${value}"`).join("; ");
+    const error = new Error(`BSR address is ambiguous, set one addressKey in config: ${matches}`);
+    error.type = "ADDRESS_AMBIGUOUS";
+    throw error;
   }
 
   return data[0].value;

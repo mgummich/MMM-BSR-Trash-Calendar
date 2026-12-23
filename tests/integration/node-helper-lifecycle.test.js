@@ -125,6 +125,70 @@ describe("node_helper lifecycle", () => {
     expect(helper._lastScheduledUpdateInterval).toBe(CONFIG.updateInterval);
   });
 
+  it("reports an ambiguous address without caching a guess or starting a retry", async () => {
+    const fetchFn = vi.fn().mockResolvedValue({
+      json: async () => [
+        { value: "A", label: "Bergmannstr. 1, 10961 Berlin" },
+        { value: "B", label: "Bergmannstr. 1, 14163 Berlin" },
+      ],
+    });
+    const helper = createTestableHelper({ fetchFn });
+
+    await helper.socketNotificationReceived("BSR_INIT_MODULE", CONFIG);
+
+    expect(fetchFn).toHaveBeenCalledTimes(1);
+    expect(helper.getSentNotifications()).toMatchObject([
+      { notification: "BSR_ERROR", payload: { type: "ADDRESS_AMBIGUOUS" } },
+    ]);
+    expect(helper.isRetrying).toBe(false);
+    expect(helper._lastScheduledUpdateInterval).toBe(CONFIG.updateInterval);
+  });
+
+  it.each([
+    ["restart with an old cache", 23 * 3600000, 3600000],
+    ["timer firing slightly early", CONFIG.updateInterval - 20, 1000],
+    ["timestamp in the future", -3600000, CONFIG.updateInterval],
+  ])("schedules only the remaining time: %s", async (_name, age, expected) => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(2099, 5, 14, 12, 0));
+    const cache = {
+      street: CONFIG.street,
+      houseNumber: CONFIG.houseNumber,
+      addressKey: "KEY",
+      providerDates: [rawDate("2099-06-20")],
+      lastFetchTimestamp: Date.now() - age,
+    };
+    const helper = createTestableHelper({
+      fsFn: { readFileSync: () => JSON.stringify(cache), writeFileSync: () => {} },
+    });
+
+    await helper.socketNotificationReceived("BSR_INIT_MODULE", CONFIG);
+
+    expect(helper._lastScheduledUpdateInterval).toBe(expected);
+  });
+
+  it.each([
+    ["damaged entries", { providerDates: [null, {}], lastFetchTimestamp: Date.now() }],
+    ["a missing timestamp", { providerDates: [rawDate("2099-06-20")] }],
+  ])("refetches instead of getting stuck on a cache with %s", async (_name, damaged) => {
+    const cache = {
+      street: CONFIG.street,
+      houseNumber: CONFIG.houseNumber,
+      addressKey: "KEY",
+      ...damaged,
+    };
+    const fetchFn = vi.fn().mockResolvedValue(calendarResponse("2099-06-15"));
+    const helper = createTestableHelper({
+      fetchFn,
+      fsFn: { readFileSync: () => JSON.stringify(cache), writeFileSync: () => {} },
+    });
+
+    await helper.socketNotificationReceived("BSR_INIT_MODULE", CONFIG);
+
+    expect(fetchFn).toHaveBeenCalledTimes(2);
+    expect(helper.isRetrying).toBe(false);
+  });
+
   it("turns unexpected errors into a retry instead of an unhandled rejection", async () => {
     const helper = createTestableHelper();
     helper.loadCache = () => {

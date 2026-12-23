@@ -25,8 +25,7 @@ Run `npm install` before development:
 - `npm run format:check`: verify Prettier formatting.
 - `npm run format`: format supported files.
 
-For MagicMirror usage, install production dependencies with `npm install --omit=dev`
-inside the module directory.
+For MagicMirror usage no install step is needed: the module has no runtime dependencies.
 
 ## Coding Style & Naming Conventions
 

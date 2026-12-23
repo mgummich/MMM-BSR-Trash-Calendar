@@ -42,8 +42,6 @@ No API key required. BSR data is public.
 ```bash
 cd ~/MagicMirror/modules
 git clone https://github.com/mgummich/MMM-BSR-TrashCalendar.git MMM-BSR-Trash-Calendar
-cd MMM-BSR-Trash-Calendar
-npm install --omit=dev
 ```
 
 Add to the `modules` array in `~/MagicMirror/config/config.js`:
