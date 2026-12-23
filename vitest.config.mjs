@@ -8,5 +8,7 @@ export default defineConfig({
       "tests/integration/**/*.test.js",
     ],
     passWithNoTests: true,
+    // Berlin time, so tests catch UTC-vs-local date bugs on any machine or CI runner.
+    env: { TZ: "Europe/Berlin" },
   },
 });

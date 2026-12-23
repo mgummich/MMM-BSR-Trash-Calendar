@@ -140,6 +140,18 @@ describe("validateConfig", () => {
       }
     );
 
+    it.each([0, -1, 2.5, "5"])("should reject invalid maxEntries %p", (maxEntries) => {
+      const result = validateConfig({ street: "Bergmannstr.", houseNumber: "12", maxEntries });
+
+      expect(result.error).toContain("maxEntries");
+    });
+
+    it("should accept maxEntries 1", () => {
+      const result = validateConfig({ street: "Bergmannstr.", houseNumber: "12", maxEntries: 1 });
+
+      expect(result.config.maxEntries).toBe(1);
+    });
+
     it.each([60000, 2147483647])("should accept updateInterval boundary %p", (updateInterval) => {
       const result = validateConfig({ street: "Bergmannstr.", houseNumber: "12", updateInterval });
 

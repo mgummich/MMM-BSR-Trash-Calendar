@@ -7,13 +7,13 @@
  *
  * Requirements: 1.5, 1.6
  *
- * Strategy: Uses the same createTestableHelper() factory pattern as
- * tests/integration/socket.test.js. The helper simulates the node_helper's
- * state machine using the same utils.js functions.
+ * Strategy: drives the real node_helper.js through createTestableHelper() from
+ * ./helperHarness.js, like tests/integration/socket.test.js.
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { calculateRetryDelay } from "../../utils.js";
+import { createTestableHelper } from "./helperHarness.js";
 
 // ---------------------------------------------------------------------------
 // Shared test fixtures
@@ -51,183 +51,6 @@ function buildCalendarResponse(dateStr = "2099-06-15", category = "HM") {
       ],
     },
   });
-}
-
-// ---------------------------------------------------------------------------
-// createTestableHelper — same pattern as socket.test.js
-// ---------------------------------------------------------------------------
-
-import { isCacheValid, isCacheAddressMatch, parsePickupDates } from "../../utils.js";
-
-/**
- * Creates a testable node_helper simulation.
- * Accepts injected dependencies (fetch, fs) so tests can mock them.
- */
-function createTestableHelper({
-  fetchFn,
-  fsFn,
-  cachePath = "/tmp/bsr_concurrency_test_cache.json",
-} = {}) {
-  const sentNotifications = [];
-
-  const helper = {
-    // --- State (mirrors design.md) ---
-    requestLock: false,
-    retryCount: 0,
-    retryTimer: null,
-    updateTimer: null,
-    isRetrying: false,
-    config: null,
-    addressKey: null,
-    currentData: null,
-    _cachePath: cachePath,
-    _fetch: fetchFn ?? (() => Promise.reject(new Error("fetch not configured"))),
-    _fs: fsFn ?? {
-      readFileSync: () => {
-        throw new Error("fs not configured");
-      },
-      writeFileSync: () => {},
-    },
-
-    // --- Socket notification capture ---
-    sendSocketNotification(notification, payload) {
-      sentNotifications.push({ notification, payload });
-    },
-    getSentNotifications() {
-      return sentNotifications;
-    },
-    clearNotifications() {
-      sentNotifications.length = 0;
-    },
-
-    // --- Cache helpers ---
-    loadCache() {
-      try {
-        const raw = this._fs.readFileSync(this._cachePath, "utf8");
-        return JSON.parse(raw);
-      } catch {
-        return null;
-      }
-    },
-    saveCache(data) {
-      this._fs.writeFileSync(this._cachePath, JSON.stringify(data), "utf8");
-    },
-
-    // --- Address resolution ---
-    async resolveAddress(street, houseNumber) {
-      const url = `https://umnewforms.bsr.de/p/de.bsr.adressen.app/plzSet/plzSet?searchQuery=${encodeURIComponent(street)}:::${encodeURIComponent(houseNumber)}`;
-      const res = await this._fetch(url);
-      const data = await res.json();
-      if (!Array.isArray(data) || data.length === 0) {
-        return null;
-      }
-      return data[0].value;
-    },
-
-    // --- Calendar fetch ---
-    async fetchPickupDates(addressKey) {
-      const months = this._getMonthRange();
-      const allDates = [];
-      for (const { year, month } of months) {
-        const mm = String(month).padStart(2, "0");
-        const url = `https://umnewforms.bsr.de/p/de.bsr.adressen.app/abfuhrEvents?filter=AddrKey eq '${addressKey}' and DateFrom eq datetime'${year}-${mm}-01T00:00:00' and DateTo eq datetime'${year}-${mm}-01T00:00:00'`;
-        const res = await this._fetch(url);
-        const data = await res.json();
-        const parsed = parsePickupDates(data);
-        allDates.push(...parsed);
-      }
-      return allDates;
-    },
-
-    _getMonthRange() {
-      const now = new Date();
-      const year = now.getFullYear();
-      const month = now.getMonth() + 1;
-      const next = month === 12 ? { year: year + 1, month: 1 } : { year, month: month + 1 };
-      return [{ year, month }, next];
-    },
-
-    // --- Main entry point ---
-    async socketNotificationReceived(notification, payload) {
-      if (notification !== "BSR_INIT_MODULE") {
-        return;
-      }
-
-      this.config = payload;
-
-      // Concurrency Guard
-      if (this.requestLock) {
-        return;
-      }
-      this.requestLock = true;
-
-      try {
-        const cache = this.loadCache();
-
-        if (cache && isCacheAddressMatch(cache, this.config)) {
-          this.addressKey = cache.addressKey;
-          this.currentData = cache.pickupDates;
-          this.sendSocketNotification("BSR_PICKUP_DATA", { dates: cache.pickupDates });
-
-          if (
-            isCacheValid(cache, this.config, Date.now(), this.config.updateInterval ?? 86400000)
-          ) {
-            this.requestLock = false;
-            return;
-          }
-        } else if (cache && !isCacheAddressMatch(cache, this.config)) {
-          this.addressKey = null;
-          this.currentData = null;
-        }
-
-        if (!this.addressKey) {
-          const key = await this.resolveAddress(this.config.street, this.config.houseNumber);
-          if (!key) {
-            this.sendSocketNotification("BSR_ERROR", {
-              message: "Adresse nicht gefunden",
-              type: "ADDRESS_NOT_FOUND",
-            });
-            this.requestLock = false;
-            return;
-          }
-          this.addressKey = key;
-        }
-
-        const dates = await this.fetchPickupDates(this.addressKey);
-
-        this.currentData = dates;
-        this.retryCount = 0;
-        this.isRetrying = false;
-        this.saveCache({
-          street: this.config.street,
-          houseNumber: this.config.houseNumber,
-          addressKey: this.addressKey,
-          pickupDates: dates,
-          lastFetchTimestamp: Date.now(),
-        });
-        this.sendSocketNotification("BSR_PICKUP_DATA", { dates });
-      } catch (err) {
-        this.isRetrying = true;
-        const delay = calculateRetryDelay(this.retryCount);
-        this.retryCount++;
-
-        if (this.currentData) {
-          this.sendSocketNotification("BSR_PICKUP_DATA", { dates: this.currentData });
-        } else {
-          this.sendSocketNotification("BSR_ERROR", {
-            message: err.message || "API nicht erreichbar",
-            type: err.type || "API_UNREACHABLE",
-          });
-        }
-
-        this._lastScheduledRetryDelay = delay;
-      } finally {
-        this.requestLock = false;
-      }
-    },
-  };
-
-  return helper;
 }
 
 // ---------------------------------------------------------------------------

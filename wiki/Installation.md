@@ -5,7 +5,7 @@
 | Requirement  | Version / note                                                                 |
 | ------------ | ------------------------------------------------------------------------------ |
 | MagicMirror² | Any release with module support                                                |
-| Node.js      | `^20.19.0 \|\| >=22.12.0` (matches MagicMirror² itself)                        |
+| Node.js      | `>=24.0.0` (LTS 24 or 26)                                                      |
 | Network      | Outbound HTTPS to `umapi.bsr.de` (and the Berlin Recycling portal, if enabled) |
 | BSR API key  | None — the BSR endpoints are public                                            |
 

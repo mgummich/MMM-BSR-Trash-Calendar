@@ -1,5 +1,5 @@
 import { describe, it } from "vitest";
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { mergeProviderDates } from "../../providers/merge.js";
 
 describe("Provider merge properties", () => {

@@ -3,7 +3,7 @@
  * Displays BSR (Berliner Stadtreinigung) trash pickup dates.
  *
  * This is a browser module — no ES module imports/exports.
- * All helper logic is inline.
+ * Date labels and formatting are computed by node_helper.js (see prepareDisplayDates).
  */
 
 Module.register("MMM-BSR-Trash-Calendar", {
@@ -32,6 +32,20 @@ Module.register("MMM-BSR-Trash-Calendar", {
     this.pickupDates = [];
     this.errorMessage = "";
     this.sendSocketNotification("BSR_INIT_MODULE", this.config);
+    this._scheduleMidnightRefresh();
+  },
+
+  /**
+   * Asks node_helper to resend the display dates shortly after each local midnight,
+   * so past pickups disappear and "Heute"/"Morgen" move on without a refetch.
+   */
+  _scheduleMidnightRefresh() {
+    const now = new Date();
+    const next = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, 0, 0, 5);
+    setTimeout(() => {
+      this.sendSocketNotification("BSR_REFRESH_DISPLAY");
+      this._scheduleMidnightRefresh();
+    }, next - now);
   },
 
   /**
@@ -93,19 +107,17 @@ Module.register("MMM-BSR-Trash-Calendar", {
     }
 
     // state === "data"
-    const today = this._getTodayISO();
-    const maxEntries = this.config.maxEntries || 5;
+    // node_helper rejects anything but a positive integer, so 0 never reaches here.
+    const maxEntries = this.config.maxEntries ?? 5;
     const entries = this.pickupDates.slice(0, maxEntries);
 
     for (const pickup of entries) {
-      const relativeLabel = this._getRelativeLabel(pickup.date, today);
-
       // Entry row
       const entry = document.createElement("div");
       entry.className = "bsr-entry";
-      if (relativeLabel === "Heute") {
+      if (pickup.label === "Heute") {
         entry.classList.add("today");
-      } else if (relativeLabel === "Morgen") {
+      } else if (pickup.label === "Morgen") {
         entry.classList.add("tomorrow");
       }
 
@@ -129,10 +141,7 @@ Module.register("MMM-BSR-Trash-Calendar", {
       // Date (relative label or formatted)
       const dateSpan = document.createElement("span");
       dateSpan.className = "bsr-date";
-      dateSpan.textContent =
-        relativeLabel !== null
-          ? relativeLabel
-          : this._formatDate(pickup.date, this.config.dateFormat || "dd.MM.yyyy");
+      dateSpan.textContent = pickup.dateText;
       entry.appendChild(dateSpan);
 
       // Disposal company
@@ -153,50 +162,5 @@ Module.register("MMM-BSR-Trash-Calendar", {
     }
 
     return wrapper;
-  },
-
-  // ─── Private helper methods ───────────────────────────────────────────────
-
-  /**
-   * Returns today's date as an ISO string "YYYY-MM-DD".
-   * @returns {string}
-   */
-  _getTodayISO() {
-    return new Date().toISOString().slice(0, 10);
-  },
-
-  /**
-   * Formats an ISO date string "YYYY-MM-DD" using the given format pattern.
-   * Supported tokens: dd, MM, yyyy, yy
-   * @param {string} date - ISO date "YYYY-MM-DD"
-   * @param {string} format - Format string e.g. "dd.MM.yyyy"
-   * @returns {string}
-   */
-  _formatDate(date, format) {
-    const [yyyy, mm, dd] = date.split("-");
-    return format
-      .replace("dd", dd)
-      .replace("MM", mm)
-      .replace("yyyy", yyyy)
-      .replace("yy", yyyy.slice(-2));
-  },
-
-  /**
-   * Returns "Heute" if date equals today, "Morgen" if date equals tomorrow, or null.
-   * @param {string} date - ISO date "YYYY-MM-DD"
-   * @param {string} today - ISO date "YYYY-MM-DD"
-   * @returns {"Heute" | "Morgen" | null}
-   */
-  _getRelativeLabel(date, today) {
-    if (date === today) {
-      return "Heute";
-    }
-    const todayDate = new Date(today + "T00:00:00Z");
-    todayDate.setUTCDate(todayDate.getUTCDate() + 1);
-    const tomorrow = todayDate.toISOString().slice(0, 10);
-    if (date === tomorrow) {
-      return "Morgen";
-    }
-    return null;
   },
 });

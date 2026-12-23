@@ -8,7 +8,7 @@
 
 <p align="center">
   <img alt="MagicMirror²" src="https://img.shields.io/badge/MagicMirror%C2%B2-module-000000">
-  <img alt="Node" src="https://img.shields.io/badge/node-%5E20.19%20%7C%7C%20%3E%3D22.12-5FA04E">
+  <img alt="Node" src="https://img.shields.io/badge/node-%3E%3D24-5FA04E">
   <img alt="Tests" src="https://img.shields.io/badge/tests-vitest-6E9F18">
   <img alt="License" src="https://img.shields.io/badge/license-MIT-blue">
 </p>

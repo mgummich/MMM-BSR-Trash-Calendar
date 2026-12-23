@@ -13,7 +13,15 @@ import {
   loadCache,
   saveCache,
   sanitizeCategories,
+  getTodayISO,
 } from "../../utils.js";
+
+describe("getTodayISO", () => {
+  it("uses the local calendar date, not UTC", () => {
+    expect(getTodayISO(new Date(2026, 0, 1, 0, 30))).toBe("2026-01-01");
+    expect(getTodayISO(new Date(2026, 11, 31, 23, 59))).toBe("2026-12-31");
+  });
+});
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -652,12 +660,12 @@ describe("BDD-Szenario 6: Cache beim Neustart — gecachte Termine sofort angeze
 
   it("isCacheValid gibt true zurück wenn Cache zukünftige Termine hat und Intervall NICHT abgelaufen ist", () => {
     const cache = makeCacheWithFutureDates(now - 1000); // 1 second ago
-    expect(isCacheValid(cache, {}, now, INTERVAL)).toBe(true);
+    expect(isCacheValid(cache, now, INTERVAL)).toBe(true);
   });
 
   it("isCacheValid gibt false zurück wenn Intervall abgelaufen ist (auch wenn zukünftige Termine vorhanden)", () => {
     const cache = makeCacheWithFutureDates(now - INTERVAL - 1); // just expired
-    expect(isCacheValid(cache, {}, now, INTERVAL)).toBe(false);
+    expect(isCacheValid(cache, now, INTERVAL)).toBe(false);
   });
 
   it("isCacheAddressMatch gibt true zurück wenn Straße und Hausnummer exakt übereinstimmen", () => {
@@ -767,17 +775,17 @@ describe("Cache-Intervall: abgelaufen vs. nicht abgelaufen (Req 11.3, 11.4)", ()
 
   it("isCacheValid gibt false zurück wenn now - lastFetchTimestamp > interval", () => {
     const cache = makeCache(now - INTERVAL - 1, [{ date: "2099-12-31", category: "HM" }]);
-    expect(isCacheValid(cache, {}, now, INTERVAL)).toBe(false);
+    expect(isCacheValid(cache, now, INTERVAL)).toBe(false);
   });
 
   it("isCacheValid gibt true zurück wenn now - lastFetchTimestamp < interval UND mindestens ein zukünftiger Termin vorhanden", () => {
     const cache = makeCache(now - 1000, [{ date: "2099-12-31", category: "HM" }]);
-    expect(isCacheValid(cache, {}, now, INTERVAL)).toBe(true);
+    expect(isCacheValid(cache, now, INTERVAL)).toBe(true);
   });
 
   it("isCacheValid gibt false zurück wenn KEINE zukünftigen Termine vorhanden (alle in der Vergangenheit), auch wenn Intervall nicht abgelaufen", () => {
     const cache = makeCache(now - 1000, [{ date: "2000-01-01", category: "HM" }]);
-    expect(isCacheValid(cache, {}, now, INTERVAL)).toBe(false);
+    expect(isCacheValid(cache, now, INTERVAL)).toBe(false);
   });
 });
 

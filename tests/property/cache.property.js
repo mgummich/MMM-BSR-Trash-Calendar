@@ -58,7 +58,7 @@ describe("Property 10: Cache-Validierung — Intervall bestimmt Aktualisierung",
             pickupDates,
             lastFetchTimestamp,
           };
-          return isCacheValid(cache, {}, now, interval) === false;
+          return isCacheValid(cache, now, interval) === false;
         }
       ),
       { numRuns: 100 }
@@ -85,7 +85,7 @@ describe("Property 10: Cache-Validierung — Intervall bestimmt Aktualisierung",
             pickupDates: [{ date: futureDate, category: "BI" }],
             lastFetchTimestamp,
           };
-          return isCacheValid(cache, {}, now, interval) === true;
+          return isCacheValid(cache, now, interval) === true;
         }
       ),
       { numRuns: 100 }
